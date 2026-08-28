@@ -1,0 +1,111 @@
+{
+  "name": "cursor-usage-statusbar",
+  "displayName": "Cursor Usage",
+  "description": "Shows Cursor-model and other-model usage as two circles in the status bar.",
+  "version": "0.1.2",
+  "private": true,
+  "publisher": "local",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Costin-Nox/cursor-usage-statusbar.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Costin-Nox/cursor-usage-statusbar/issues"
+  },
+  "homepage": "https://github.com/Costin-Nox/cursor-usage-statusbar#readme",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "extensionKind": [
+    "workspace",
+    "ui"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./extension.js",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "vsix": "./build.sh"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    },
+    "virtualWorkspaces": true
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "cursorUsage.refresh",
+        "title": "Cursor Usage: Refresh Now"
+      },
+      {
+        "command": "cursorUsage.openDashboard",
+        "title": "Cursor Usage: Open Usage Dashboard"
+      },
+      {
+        "command": "cursorUsage.showDiagnostics",
+        "title": "Cursor Usage: Show Diagnostics"
+      },
+      {
+        "command": "cursorUsage.setToken",
+        "title": "Cursor Usage: Set Session Token"
+      }
+    ],
+    "configuration": {
+      "title": "Cursor Usage",
+      "properties": {
+        "cursorUsage.refreshMinutes": {
+          "type": "number",
+          "default": 20,
+          "minimum": 1,
+          "maximum": 1440,
+          "description": "Minutes between automatic refreshes."
+        },
+        "cursorUsage.alignment": {
+          "type": "string",
+          "enum": [
+            "left",
+            "right"
+          ],
+          "default": "left",
+          "description": "Which side of the status bar to place the item on."
+        },
+        "cursorUsage.priority": {
+          "type": "number",
+          "default": 1000,
+          "description": "Status bar ordering priority. Higher moves further left within its side."
+        },
+        "cursorUsage.warnAtPercent": {
+          "type": "number",
+          "default": 75,
+          "minimum": 0,
+          "maximum": 100,
+          "description": "Highlight the item with the warning colour at or above this percentage."
+        },
+        "cursorUsage.errorAtPercent": {
+          "type": "number",
+          "default": 95,
+          "minimum": 0,
+          "maximum": 100,
+          "description": "Highlight the item with the error colour at or above this percentage."
+        },
+        "cursorUsage.stateDbPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional explicit path to Cursor's state.vscdb. Leave blank to auto-detect."
+        },
+        "cursorUsage.sqlite3Path": {
+          "type": "string",
+          "default": "sqlite3",
+          "description": "Path to the sqlite3 executable used to read the token."
+        }
+      }
+    }
+  }
+}
