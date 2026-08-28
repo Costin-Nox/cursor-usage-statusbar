@@ -1,14 +1,16 @@
 # Cursor Usage (status bar)
 
-Shows your Cursor included-usage percentage as a bar in the editor status bar, refreshed every
-20 minutes.
+Shows Cursor-model usage and other-model usage as two circles in the editor status bar, refreshed
+every 20 minutes.
 
 ```
-usage ▓▓▓░░░░░ 43%
+C ◑ 43%  O ● 91%
 ```
 
-Turns amber at 75% and red at 95%. Hover for the pool breakdown, on-demand spend, plan, and days
-until the billing cycle resets. Click to refresh immediately.
+`C` is Cursor (auto) models. `O` is other / API models. Circles fill in fifths (empty, quarter,
+half, three-quarters, full). The item turns amber at 75% and red at 95%, using the hotter of the
+two pools. Hover for the breakdown, on-demand spend, plan, and days until the billing cycle
+resets. Click to refresh immediately.
 
 ## Why it is built this way
 
@@ -20,13 +22,13 @@ team-scoped, require an admin-issued `crsr_` key, and are documented as Enterpri
 them report an individual's included-usage pool. This extension therefore calls
 `GET https://cursor.com/api/usage-summary`, the endpoint behind the usage dashboard, and falls back
 to `GET https://api2.cursor.sh/auth/usage` for legacy request-based accounts. **Both are
-undocumented and can change without notice.** If the widget shows a dash after a Cursor update,
+undocumented and can change without notice.** If the widget shows dashes after a Cursor update,
 that is the most likely reason.
 
 **Cursor Desktop has no customizable title bar.** The supported extension point is a status bar
-item, so this is a normal VS Code-style extension. It declares `"extensionKind": ["ui"]`, which
-matters if you work in remote or container workspaces: the extension must run on your local machine,
-because that is where both the auth token and general internet access live.
+item, so this is a normal VS Code-style extension. It declares `"extensionKind": ["workspace", "ui"]`,
+which matters if you work in remote or container workspaces: the extension must run on your local
+machine, because that is where both the auth token and general internet access live.
 
 ## Installing
 
@@ -66,17 +68,15 @@ Or use the Extensions view, `...` menu, **Install from VSIX**.
 | Setting | Default | Purpose |
 |---|---|---|
 | `cursorUsage.refreshMinutes` | `20` | Minutes between automatic refreshes |
-| `cursorUsage.barWidth` | `8` | Bar width in characters. `0` shows the percentage only |
-| `cursorUsage.label` | `usage` | Text before the bar. Blank for none |
-| `cursorUsage.metric` | `total` | `total`, `api` (third-party models), or `auto` (Cursor models) |
-| `cursorUsage.alignment` | `right` | Status bar side |
-| `cursorUsage.priority` | `100` | Ordering within that side. Higher sits further left |
-| `cursorUsage.warnAtPercent` | `75` | Amber threshold |
+| `cursorUsage.alignment` | `left` | Status bar side |
+| `cursorUsage.priority` | `1000` | Ordering within that side. Higher sits further left |
+| `cursorUsage.warnAtPercent` | `75` | Amber threshold (hotter of the two pools) |
 | `cursorUsage.errorAtPercent` | `95` | Red threshold |
 | `cursorUsage.stateDbPath` | `""` | Explicit path to `state.vscdb` if auto-detection fails |
 | `cursorUsage.sqlite3Path` | `sqlite3` | Path to the `sqlite3` executable |
 
-Commands: **Cursor Usage: Refresh Now**, **Open Usage Dashboard**, **Show Diagnostics**.
+Commands: **Cursor Usage: Refresh Now**, **Open Usage Dashboard**, **Show Diagnostics**,
+**Set Session Token**.
 
 ## How the token is handled
 
@@ -100,6 +100,10 @@ Reads go through the `sqlite3` binary first, falling back to Node's built-in `no
 Cursor keeps the database in WAL mode while running, a read-only open is retried with
 `immutable=1` if locking refuses the first attempt.
 
+If the local database has no token, **Cursor Usage: Set Session Token** stores one in the editor
+secret store instead. Paste `WorkosCursorSessionToken` from cursor.com (DevTools → Application →
+Cookies). Leave the field blank to clear it.
+
 ## Troubleshooting
 
 Run **Cursor Usage: Show Diagnostics** first. It prints the resolved database path, the endpoint
@@ -107,9 +111,9 @@ that answered last, and the last error.
 
 | Symptom | Cause |
 |---|---|
-| `usage —` with "Could not find Cursor's state.vscdb" | Non-standard install location. Set `cursorUsage.stateDbPath` |
+| `C ○ —  O ○ —` with "Could not find Cursor's state.vscdb" | Non-standard install location. Set `cursorUsage.stateDbPath`, or use **Set Session Token** |
 | "No Cursor access token found locally" | Not signed in to Cursor, or signed in only on another machine |
-| "Cursor rejected the local token (401)" | Stale token. Sign out and back in to Cursor |
+| "Cursor rejected the local token (401)" | Stale token. Sign out and back in to Cursor, or set a fresh session token |
 | "Could not read the token database" | No `sqlite3` on `PATH` and no `node:sqlite` in the host runtime. Set `cursorUsage.sqlite3Path` |
 | Widget missing entirely in a remote window | Installed into the remote instead of the host. See Installing |
 
@@ -119,7 +123,7 @@ that answered last, and the last error.
 npm test # node --test test/*.test.js
 ```
 
-35 tests covering response normalisation for both endpoints, bar rendering and clamping, message
+Tests cover response normalisation for both endpoints, circle rendering and clamping, message
 scrubbing, token reads against real WAL and non-WAL fixture databases, a check that the database
 file is left unmodified, and activation against a stubbed `vscode` API. The suite creates its own
 throwaway SQLite fixtures and never reads real credentials. One activation test makes a live
