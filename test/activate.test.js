@@ -16,6 +16,8 @@ function makeVscodeStub(settings = {}) {
     const commands = new Map();
     const stub = {
         StatusBarAlignment: { Left: 1, Right: 2 },
+        inputBoxCalls: 0,
+        inputBoxValue: undefined,
         ThemeColor: class ThemeColor {
             constructor(id) {
                 this.id = id;
@@ -42,12 +44,16 @@ function makeVscodeStub(settings = {}) {
                     text: '',
                     tooltip: undefined,
                     backgroundColor: undefined,
+                    color: undefined,
                     command: undefined,
                     name: undefined,
                     shown: false,
                     disposed: false,
                     show() {
                         this.shown = true;
+                    },
+                    hide() {
+                        this.shown = false;
                     },
                     dispose() {
                         this.disposed = true;
@@ -61,7 +67,9 @@ function makeVscodeStub(settings = {}) {
                 return Promise.resolve(undefined);
             },
             showInputBox() {
-                return Promise.resolve(undefined);
+                stub.inputBoxCalls = (stub.inputBoxCalls || 0) + 1;
+                stub.lastInputBox = arguments[0];
+                return Promise.resolve(stub.inputBoxValue);
             },
         },
         workspace: {
@@ -101,10 +109,11 @@ function withVscode(stub, run) {
     }
 }
 
-function makeContext() {
+function makeContext(extra = {}) {
     const stored = new Map();
     return {
         subscriptions: [],
+        globalStorageUri: extra.globalStorageUri,
         secrets: {
             get: async (key) => stored.get(key),
             store: async (key, value) => {
@@ -131,7 +140,12 @@ function fixtureDb(token = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWtlIn0.not-a-real-
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cursor-usage-activate-'));
     const dbPath = path.join(dir, 'state.vscdb');
 
-    execFileSync('sqlite3', [
+    const sqlite3 =
+        process.platform === 'darwin' && fs.existsSync('/usr/bin/sqlite3')
+            ? '/usr/bin/sqlite3'
+            : 'sqlite3';
+
+    execFileSync(sqlite3, [
         dbPath,
         'CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);' +
             `INSERT INTO ItemTable VALUES ('cursorAuth/accessToken', '${token}');`,
@@ -152,11 +166,16 @@ test('activate creates a visible status bar item and registers its commands', as
     withVscode(stub, () => extension.activate(context));
     await settle();
 
-    assert.equal(items.length, 1);
+    assert.equal(items.length, 3);
     assert.equal(items[0].shown, true);
+    assert.equal(items[1].shown, true);
+    assert.equal(items[2].shown, false);
     assert.equal(items[0].alignment, stub.StatusBarAlignment.Left);
-    assert.equal(items[0].priority, 1000);
+    assert.equal(items[0].priority, 1002);
+    assert.equal(items[1].priority, 1001);
+    assert.equal(items[2].priority, 1000);
     assert.equal(items[0].command, 'cursorUsage.click');
+    assert.equal(items[1].command, 'cursorUsage.click');
 
     assert.deepEqual(
         [...commands.keys()].sort(),
@@ -184,7 +203,9 @@ test('activate honours alignment and priority settings', async () => {
     await settle();
 
     assert.equal(items[0].alignment, stub.StatusBarAlignment.Right);
-    assert.equal(items[0].priority, 42);
+    assert.equal(items[0].priority, 44);
+    assert.equal(items[1].priority, 43);
+    assert.equal(items[2].priority, 42);
 
     disposeAll(context);
 });
@@ -196,12 +217,62 @@ test('a missing token database degrades to a dash with an explanatory tooltip', 
     withVscode(stub, () => extension.activate(context));
     await settle();
 
-    const item = items[0];
-    assert.equal(item.text, `C \u25CB \u2014  O \u25CB \u2014`);
-    assert.equal(item.backgroundColor.id, 'statusBarItem.warningBackground');
-    assert.match(item.tooltip.value, /Cursor usage unavailable/);
-    assert.match(item.tooltip.value, /state\.vscdb/);
-    assert.equal(item.tooltip.isTrusted, true);
+    assert.equal(items[0].text, `$(circle-outline) \u2014`);
+    assert.equal(items[1].text, `| $(circle-outline) \u2014`);
+    assert.equal(items[2].shown, false);
+    assert.equal(items[0].backgroundColor, undefined);
+    assert.equal(items[1].backgroundColor, undefined);
+    assert.match(items[0].tooltip.value, /Cursor usage unavailable/);
+    assert.match(items[0].tooltip.value, /state\.vscdb/);
+    assert.equal(items[0].tooltip.isTrusted, true);
+
+    disposeAll(context);
+});
+
+test('clicking the item while usage is unavailable opens the token prompt', async () => {
+    const { stub, commands } = makeVscodeStub({ stateDbPath: '/nonexistent/state.vscdb' });
+    stub.inputBoxValue = undefined;
+    const context = makeContext();
+
+    withVscode(stub, () => extension.activate(context));
+    await settle();
+
+    await commands.get('cursorUsage.click')();
+
+    assert.equal(stub.inputBoxCalls, 1);
+    assert.match(stub.lastInputBox.prompt, /WorkosCursorSessionToken/);
+
+    disposeAll(context);
+});
+
+test('clicking a legacy unlimited result opens the token prompt instead of refreshing', async () => {
+    const { stub, commands } = makeVscodeStub({ stateDbPath: '/nonexistent/state.vscdb' });
+    stub.inputBoxValue = undefined;
+    const context = makeContext();
+
+    withVscode(stub, () => extension.activate(context));
+    await settle();
+
+    await commands.get('cursorUsage.click')();
+    const firstCalls = stub.inputBoxCalls;
+
+    await commands.get('cursorUsage.click')();
+    assert.ok(stub.inputBoxCalls > firstCalls);
+
+    disposeAll(context);
+});
+
+test('clicking the item stores a pasted token', async () => {
+    const { stub, commands } = makeVscodeStub({ stateDbPath: '/nonexistent/state.vscdb' });
+    stub.inputBoxValue = 'pasted-session-token';
+    const context = makeContext();
+
+    withVscode(stub, () => extension.activate(context));
+    await settle();
+
+    await commands.get('cursorUsage.click')();
+
+    assert.equal(await context.secrets.get('cursorUsage.sessionToken'), 'pasted-session-token');
 
     disposeAll(context);
 });
@@ -233,10 +304,11 @@ test('an invalid token surfaces a sanitized failure, not a crash', async () => {
     withVscode(stub, () => extension.activate(context));
     await settle(8000);
 
-    const item = items[0];
-    assert.equal(item.text, `C \u25CB \u2014  O \u25CB \u2014`);
-    assert.match(item.tooltip.value, /Cursor usage unavailable/);
-    assert.doesNotMatch(item.tooltip.value, /eyJ/);
+    assert.equal(items[0].text, `$(circle-outline) \u2014`);
+    assert.equal(items[1].text, `| $(circle-outline) \u2014`);
+    assert.equal(items[0].backgroundColor, undefined);
+    assert.match(items[0].tooltip.value, /Cursor usage unavailable/);
+    assert.doesNotMatch(items[0].tooltip.value, /eyJ/);
 
     disposeAll(context);
 });

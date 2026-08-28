@@ -9,21 +9,25 @@ const {
     hottestPercent,
     normalizeLegacy,
     normalizeSummary,
+    onDemandText,
     otherPercent,
     pickPercent,
     poolText,
     sanitize,
     stateDbCandidates,
     statusText,
+    clickShouldPrompt,
+    colorForPercent,
+    isUsableLegacy,
+    sessionCookieValue,
+    statusSegments,
     unquote,
     usageCircle,
 } = require('../extension.js').__test;
 
-const EMPTY = '\u25CB';
-const QUARTER = '\u25D4';
-const HALF = '\u25D1';
-const THREE = '\u25D5';
-const FULL = '\u25CF';
+const clone = (value) => JSON.parse(JSON.stringify(value));
+const EMPTY = '$(circle-outline)';
+const FULL = '$(circle-filled)';
 
 // Shape taken from the observed dashboard response.
 const summaryPayload = {
@@ -47,22 +51,19 @@ const summaryPayload = {
     },
 };
 
-test('usageCircle fills in fifths', () => {
+test('usageCircle uses matching outline and filled icons', () => {
     assert.equal(usageCircle(null), EMPTY);
     assert.equal(usageCircle(0), EMPTY);
-    assert.equal(usageCircle(12), EMPTY);
-    assert.equal(usageCircle(12.5), QUARTER);
-    assert.equal(usageCircle(30), QUARTER);
-    assert.equal(usageCircle(50), HALF);
-    assert.equal(usageCircle(75), THREE);
-    assert.equal(usageCircle(87.5), FULL);
+    assert.equal(usageCircle(13), EMPTY);
+    assert.equal(usageCircle(49), EMPTY);
+    assert.equal(usageCircle(50), FULL);
+    assert.equal(usageCircle(90), FULL);
     assert.equal(usageCircle(100), FULL);
-    assert.equal(usageCircle(150), FULL);
 });
 
 test('poolText shows a circle and a rounded percent', () => {
     assert.equal(poolText(0), `${EMPTY} 0%`);
-    assert.equal(poolText(43), `${HALF} 43%`);
+    assert.equal(poolText(43), `${EMPTY} 43%`);
     assert.equal(poolText(100), `${FULL} 100%`);
     assert.equal(poolText(null), `${EMPTY} \u2014`);
     assert.equal(poolText(12, true), `${EMPTY} \u221e`);
@@ -108,7 +109,7 @@ test('normalizeSummary maps the dashboard payload', () => {
 });
 
 test('normalizeSummary formats an on-demand limit when one is set', () => {
-    const payload = structuredClone(summaryPayload);
+    const payload = clone(summaryPayload);
     payload.individualUsage.onDemand.limit = 5000;
 
     assert.deepEqual(normalizeSummary(payload, 'total').onDemand, {
@@ -118,14 +119,14 @@ test('normalizeSummary formats an on-demand limit when one is set', () => {
 });
 
 test('normalizeSummary omits on-demand when it is disabled', () => {
-    const payload = structuredClone(summaryPayload);
+    const payload = clone(summaryPayload);
     payload.individualUsage.onDemand.enabled = false;
 
     assert.equal(normalizeSummary(payload, 'total').onDemand, null);
 });
 
 test('normalizeSummary treats unlimited plans as having no percentage', () => {
-    const payload = structuredClone(summaryPayload);
+    const payload = clone(summaryPayload);
     payload.isUnlimited = true;
     delete payload.individualUsage.plan.totalPercentUsed;
     delete payload.individualUsage.plan.used;
@@ -157,16 +158,103 @@ test('normalizeLegacy reports unlimited when no cap is present', () => {
 
     assert.equal(usage.unlimited, true);
     assert.equal(usage.percent, null);
+    assert.equal(isUsableLegacy(usage), false);
+});
+
+test('isUsableLegacy accepts a real request cap and rejects 0-of-no-limit', () => {
+    assert.equal(
+        isUsableLegacy(normalizeLegacy({ 'gpt-4': { numRequests: 125, maxRequestUsage: 500 } })),
+        true
+    );
+    assert.equal(
+        isUsableLegacy(normalizeLegacy({ 'gpt-4': { numRequests: 0, maxRequestUsage: null } })),
+        false
+    );
+});
+
+test('clickShouldPrompt when usage came from the legacy fallback', () => {
+    assert.equal(clickShouldPrompt(null), true);
+    assert.equal(clickShouldPrompt({ source: 'api2.cursor.sh/auth/usage' }), true);
+    assert.equal(clickShouldPrompt({ source: 'cursor.com/api/usage-summary' }), false);
+});
+
+test('sessionCookieValue encodes a user::jwt session token', () => {
+    const raw = 'user_01ABC::eyJhbGciOiJIUzI1NiJ9.payload.sig';
+    assert.equal(sessionCookieValue(raw), encodeURIComponent(raw));
+    assert.equal(sessionCookieValue(encodeURIComponent(raw)), encodeURIComponent(raw));
 });
 
 test('normalizeLegacy throws without request counts', () => {
     assert.throws(() => normalizeLegacy({}), /request counts/);
 });
 
-test('statusText shows Cursor and other-model circles', () => {
+test('statusText shows pools without C/O labels and appends on-demand spend', () => {
     const usage = normalizeSummary(summaryPayload, 'total');
 
-    assert.equal(statusText(usage), `C ${EMPTY} 0%  O ${FULL} 100%`);
+    assert.equal(statusText(usage), `${EMPTY} 0% | ${FULL} 100% | $ 23.09`);
+});
+
+test('statusText formats on-demand usage over limit', () => {
+    const usage = normalizeSummary(
+        {
+            ...summaryPayload,
+            individualUsage: {
+                ...summaryPayload.individualUsage,
+                onDemand: { enabled: true, used: 124, limit: 5000, remaining: null },
+            },
+        },
+        'total'
+    );
+
+    assert.equal(onDemandText(usage), '$ 1.24/50.00');
+    assert.match(statusText(usage), / \| \$ 1\.24\/50\.00$/);
+});
+
+test('colorForPercent runs green to red and is undefined when unknown', () => {
+    const hex = (value) => {
+        const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(value);
+        assert.ok(match, value);
+        return {
+            r: Number.parseInt(match[1], 16),
+            g: Number.parseInt(match[2], 16),
+            b: Number.parseInt(match[3], 16),
+        };
+    };
+
+    const low = hex(colorForPercent(0));
+    const mid = hex(colorForPercent(50));
+    const high = hex(colorForPercent(100));
+
+    assert.ok(low.g > low.r, '0% should be greener than red');
+    assert.ok(mid.g > mid.b, '50% should be yellowish');
+    assert.ok(high.r > high.g, '100% should be redder than green');
+    assert.equal(colorForPercent(null), undefined);
+});
+
+test('statusSegments colors each pool independently and prefixes separators', () => {
+    const usage = normalizeSummary(
+        {
+            ...summaryPayload,
+            individualUsage: {
+                ...summaryPayload.individualUsage,
+                plan: {
+                    ...summaryPayload.individualUsage.plan,
+                    autoPercentUsed: 13,
+                    apiPercentUsed: 90,
+                    totalPercentUsed: 90,
+                },
+                onDemand: { enabled: true, used: 124, limit: 5000, remaining: null },
+            },
+        },
+        'total'
+    );
+
+    const segments = statusSegments(usage);
+    assert.equal(segments.length, 3);
+    assert.equal(segments[0].text, `${EMPTY} 13%`);
+    assert.equal(segments[1].text, `| ${FULL} 90%`);
+    assert.equal(segments[2].text, '| $ 1.24/50.00');
+    assert.notEqual(segments[0].color, segments[1].color);
 });
 
 test('statusText falls back to the combined percent for the other-model circle', () => {
@@ -178,12 +266,12 @@ test('statusText falls back to the combined percent for the other-model circle',
     };
 
     assert.equal(otherPercent(usage), 43);
-    assert.equal(statusText(usage), `C ${EMPTY} \u2014  O ${HALF} 43%`);
+    assert.equal(statusText(usage), `${EMPTY} \u2014 | ${EMPTY} 43%`);
 });
 
 test('statusText shows infinity markers for unlimited plans', () => {
     const usage = { unlimited: true, percent: null, autoPercent: null, apiPercent: null };
-    assert.equal(statusText(usage), `C ${EMPTY} \u221e  O ${EMPTY} \u221e`);
+    assert.equal(statusText(usage), `${EMPTY} \u221e | ${EMPTY} \u221e`);
 });
 
 test('hottestPercent is the worse of the two pools', () => {

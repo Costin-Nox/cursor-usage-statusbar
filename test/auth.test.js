@@ -9,7 +9,14 @@ const { execFileSync } = require('node:child_process');
 
 const { readAuth, readAuthItem, resolveStateDb, resolveToken } = require('../extension.js').__test;
 
-const OPTIONS = { sqlite3Path: 'sqlite3' };
+function sqlite3Bin() {
+    if (process.platform === 'darwin' && fs.existsSync('/usr/bin/sqlite3')) {
+        return '/usr/bin/sqlite3';
+    }
+    return 'sqlite3';
+}
+
+const OPTIONS = { sqlite3Path: sqlite3Bin() };
 
 // Cursor keeps state.vscdb in WAL mode while it is running, which is the case
 // the read-only open has to survive.
@@ -26,7 +33,7 @@ function makeStateDb(rows, { wal = true } = {}) {
         ),
     ].filter(Boolean);
 
-    execFileSync('sqlite3', [dbPath, statements.join('\n')]);
+    execFileSync(sqlite3Bin(), [dbPath, statements.join('\n')]);
 
     return dbPath;
 }
@@ -155,21 +162,39 @@ test('resolveStateDb accepts an explicit path and rejects a missing one', () => 
     assert.throws(() => resolveStateDb('/nonexistent/state.vscdb'), /Could not find/);
 });
 
+test('resolveStateDb prefers the running instance over the default Cursor profile', () => {
+    const instancePath = makeStateDb([['cursorAuth/accessToken', TOKEN]]);
+
+    assert.equal(resolveStateDb('', instancePath), instancePath);
+    assert.equal(resolveStateDb(undefined, instancePath), instancePath);
+});
+
+test('resolveToken reads the instance database when the default profile is the wrong one', async () => {
+    const instancePath = makeStateDb([['cursorAuth/accessToken', TOKEN]]);
+    const secrets = { get: async () => null };
+
+    const token = await resolveToken(
+        { stateDbPath: '', sqlite3Path: sqlite3Bin(), instanceStateDbPath: instancePath },
+        secrets
+    );
+    assert.equal(token, TOKEN);
+});
+
 test('resolveToken falls back to secret storage when the database is missing', async () => {
     const secrets = {
         get: async () => 'secret-token-value',
     };
 
-    const token = await resolveToken({ stateDbPath: '/nonexistent/state.vscdb', sqlite3Path: 'sqlite3' }, secrets);
+    const token = await resolveToken({ stateDbPath: '/nonexistent/state.vscdb', sqlite3Path: sqlite3Bin() }, secrets);
     assert.equal(token, 'secret-token-value');
 });
 
-test('resolveToken prefers the database over secret storage', async () => {
+test('resolveToken prefers a pasted session token over the database', async () => {
     const dbPath = makeStateDb([['cursorAuth/accessToken', TOKEN]]);
     const secrets = {
-        get: async () => 'should-not-be-used',
+        get: async () => 'pasted-session-token',
     };
 
-    const token = await resolveToken({ stateDbPath: dbPath, sqlite3Path: 'sqlite3' }, secrets);
-    assert.equal(token, TOKEN);
+    const token = await resolveToken({ stateDbPath: dbPath, sqlite3Path: sqlite3Bin() }, secrets);
+    assert.equal(token, 'pasted-session-token');
 });

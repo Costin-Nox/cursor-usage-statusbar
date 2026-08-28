@@ -17,6 +17,7 @@ trap 'rm -rf "$STAGE"' EXIT
 
 mkdir -p "$STAGE/extension"
 cp package.json extension.js "$STAGE/extension/"
+cp -R lib "$STAGE/extension/"
 [ -f README.md ] && cp README.md "$STAGE/extension/"
 
 cat > "$STAGE/[Content_Types].xml" <<'XML'

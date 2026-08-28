@@ -1,16 +1,17 @@
 # Cursor Usage (status bar)
 
-Shows Cursor-model usage and other-model usage as two circles in the editor status bar, refreshed
-every 20 minutes.
+Shows Cursor-model usage, other-model usage, and on-demand spend in the editor status bar,
+refreshed every 20 minutes.
 
 ```
-C ◑ 43%  O ● 91%
+$(circle-outline) 13% | $(circle-filled) 90% | $ 1.24/50.00
 ```
 
-`C` is Cursor (auto) models. `O` is other / API models. Circles fill in fifths (empty, quarter,
-half, three-quarters, full). The item turns amber at 75% and red at 95%, using the hotter of the
-two pools. Hover for the breakdown, on-demand spend, plan, and days until the billing cycle
-resets. Click to refresh immediately.
+First circle is Cursor (auto) models, second is other / API models, then on-demand spend over
+its limit when that pool is enabled. Outline vs filled come from the same status-bar icon font so
+they stay the same size. Each segment’s foreground colour runs green to red with that segment’s
+usage. The status bar background is never tinted. Hover for the breakdown. Click to refresh, or
+to paste a session token if usage is unavailable.
 
 ## Why it is built this way
 
@@ -47,9 +48,22 @@ git clone https://github.com/Costin-Nox/cursor-usage-statusbar.git
 cd cursor-usage-statusbar
 VERSION=$(node -p "require('./package.json').version")
 DEST="$HOME/.cursor/extensions/local.cursor-usage-statusbar-${VERSION}"
-mkdir -p "$DEST"
+mkdir -p "$DEST/lib"
 cp package.json extension.js README.md "$DEST/"
+cp lib/*.js "$DEST/lib/"
 ```
+
+Windows (PowerShell, host session):
+
+```powershell
+$version = node -p "require('./package.json').version"
+$dest = Join-Path $env:USERPROFILE ".cursor\extensions\local.cursor-usage-statusbar-$version"
+New-Item -ItemType Directory -Force -Path (Join-Path $dest "lib") | Out-Null
+Copy-Item package.json, extension.js, README.md $dest
+Copy-Item lib\*.js (Join-Path $dest "lib")
+```
+
+If this Cursor window was launched with `--extensions-dir` (for example `~/.cursor-personal/extensions`), copy into that folder instead of `~/.cursor/extensions`.
 
 Then run **Developer: Reload Window** from the command palette.
 
@@ -70,39 +84,47 @@ Or use the Extensions view, `...` menu, **Install from VSIX**.
 | `cursorUsage.refreshMinutes` | `20` | Minutes between automatic refreshes |
 | `cursorUsage.alignment` | `left` | Status bar side |
 | `cursorUsage.priority` | `1000` | Ordering within that side. Higher sits further left |
-| `cursorUsage.warnAtPercent` | `75` | Amber threshold (hotter of the two pools) |
-| `cursorUsage.errorAtPercent` | `95` | Red threshold |
 | `cursorUsage.stateDbPath` | `""` | Explicit path to `state.vscdb` if auto-detection fails |
-| `cursorUsage.sqlite3Path` | `sqlite3` | Path to the `sqlite3` executable |
+| `cursorUsage.sqlite3Path` | `""` | Path to `sqlite3`. Blank uses `/usr/bin/sqlite3` on macOS |
 
 Commands: **Cursor Usage: Refresh Now**, **Open Usage Dashboard**, **Show Diagnostics**,
 **Set Session Token**.
 
 ## How the token is handled
 
-Cursor stores its own API token in a SQLite database next to your editor settings, under the
-`ItemTable` key `cursorAuth/accessToken`:
+This extension does not keep its own database. Usage numbers come from Cursor over HTTPS and are
+not stored. The only optional local secret is a pasted session cookie in the editor secret store.
 
-| OS | Path |
+For `usage-summary` (the dashboard API), a **`WorkosCursorSessionToken`** cookie from cursor.com
+usually works; the access token in Cursor's `state.vscdb` often does not. Click the status bar
+item when it shows dashes and paste that cookie (DevTools → Application → Cookies). Leave the
+field blank to clear it.
+
+If no cookie is stored, the extension **reads** (never writes) Cursor's `state.vscdb` for
+`cursorAuth/accessToken`. That file is Cursor Desktop's editor state, not this widget. It can be
+large on a long-lived default profile. This window's file is the one next to the running
+instance's `globalStorage` (for `--user-data-dir ~/.cursor-personal` that is
+`~/.cursor-personal/User/globalStorage/state.vscdb`). The default macOS path below is only a
+fallback:
+
+| OS | Fallback path |
 |---|---|
 | macOS | `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb` |
 | Linux | `~/.config/Cursor/User/globalStorage/state.vscdb` |
 | Windows | `%APPDATA%\Cursor\User\globalStorage\state.vscdb` |
 
-- The database is opened **read-only** and closed immediately. The file is never written.
-- The token is read fresh on each refresh and **never stored, cached, or logged**.
-- It is sent only to `cursor.com` and `api2.cursor.sh` over HTTPS. There are no third-party calls
+- The database is opened **read-only** and closed immediately.
+- Tokens are read fresh on each refresh and **never stored, cached, or logged** except the
+  optional pasted cookie in the secret store.
+- Requests go only to `cursor.com` and `api2.cursor.sh` over HTTPS. There are no third-party calls
   and no telemetry.
 - Every message shown in the UI is passed through a scrubber that strips the token, any JWT-shaped
   string, and home directory paths.
 
-Reads go through the `sqlite3` binary first, falling back to Node's built-in `node:sqlite`. Because
-Cursor keeps the database in WAL mode while running, a read-only open is retried with
-`immutable=1` if locking refuses the first attempt.
-
-If the local database has no token, **Cursor Usage: Set Session Token** stores one in the editor
-secret store instead. Paste `WorkosCursorSessionToken` from cursor.com (DevTools → Application →
-Cookies). Leave the field blank to clear it.
+Reads go through the `sqlite3` binary first (on macOS, `/usr/bin/sqlite3` unless you set
+`cursorUsage.sqlite3Path`), falling back to Node's built-in `node:sqlite`. Because Cursor keeps
+the database in WAL mode while running, a read-only open is retried with `immutable=1` if locking
+refuses the first attempt.
 
 ## Troubleshooting
 
@@ -111,10 +133,11 @@ that answered last, and the last error.
 
 | Symptom | Cause |
 |---|---|
-| `C ○ —  O ○ —` with "Could not find Cursor's state.vscdb" | Non-standard install location. Set `cursorUsage.stateDbPath`, or use **Set Session Token** |
+| Dashes (`○ — \| ○ —`) | No usable dashboard token. Click the item and paste `WorkosCursorSessionToken` |
+| "Could not find Cursor's state.vscdb" | Non-standard `--user-data-dir`. Set `cursorUsage.stateDbPath`, or paste a session token |
 | "No Cursor access token found locally" | Not signed in to Cursor, or signed in only on another machine |
-| "Cursor rejected the local token (401)" | Stale token. Sign out and back in to Cursor, or set a fresh session token |
-| "Could not read the token database" | No `sqlite3` on `PATH` and no `node:sqlite` in the host runtime. Set `cursorUsage.sqlite3Path` |
+| "Cursor rejected the local token (401)" | Stale cookie or access token. Paste a fresh `WorkosCursorSessionToken` |
+| "Could not read the token database" | No working `sqlite3` and no `node:sqlite`. Set `cursorUsage.sqlite3Path` |
 | Widget missing entirely in a remote window | Installed into the remote instead of the host. See Installing |
 
 ## Tests
