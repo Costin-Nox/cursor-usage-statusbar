@@ -27,15 +27,16 @@ undocumented and can change without notice.** If the widget shows dashes after a
 that is the most likely reason.
 
 **Cursor Desktop has no customizable title bar.** The supported extension point is a status bar
-item, so this is a normal VS Code-style extension. It declares `"extensionKind": ["workspace", "ui"]`,
-which matters if you work in remote or container workspaces: the extension must run on your local
-machine, because that is where both the auth token and general internet access live.
+item, so this is a normal VS Code-style extension. It declares `"extensionKind": ["ui"]` so it
+always runs on the local machine, including when the folder is a Dev Container, SSH remote, or
+WSL. Auth and HTTPS stay on the host; the container never sees `state.vscdb`.
 
 ## Installing
 
 The extension has no dependencies and no build step. **Install it on your host machine, not inside
-a container or remote host.** In a remote window, `cursor --install-extension` run from the
-integrated terminal installs into the remote, where there is no token to read.
+a container or remote host.** After that, a Dev Container / SSH / WSL window still shows the
+widget, because it is a UI extension. `cursor --install-extension` from an integrated terminal in
+a remote window installs into the remote, where there is no token to read. Do not do that.
 
 Agents: follow [AGENTS.md](AGENTS.md). It is the install runbook.
 
@@ -138,7 +139,7 @@ that answered last, and the last error.
 | "No Cursor access token found locally" | Not signed in to Cursor, or signed in only on another machine |
 | "Cursor rejected the local token (401)" | Stale cookie or access token. Paste a fresh `WorkosCursorSessionToken` |
 | "Could not read the token database" | No working `sqlite3` and no `node:sqlite`. Set `cursorUsage.sqlite3Path` |
-| Widget missing entirely in a remote window | Installed into the remote instead of the host. See Installing |
+| Widget missing entirely in a remote window | Installed into the remote, or `extensionKind` is not `ui`. Reinstall on the host and reload |
 
 ## Tests
 

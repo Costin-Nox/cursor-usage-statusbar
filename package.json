@@ -21,7 +21,6 @@
     "Other"
   ],
   "extensionKind": [
-    "workspace",
     "ui"
   ],
   "activationEvents": [

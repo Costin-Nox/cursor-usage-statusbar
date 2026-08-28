@@ -323,3 +323,9 @@ test('stateDbCandidates points at state.vscdb for this platform', () => {
         assert.match(candidate, /state\.vscdb$/);
     }
 });
+
+test('extensionKind is ui so a container or remote folder still runs on the host', () => {
+    const manifest = require('../package.json');
+
+    assert.deepEqual(manifest.extensionKind, ['ui']);
+});

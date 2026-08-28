@@ -1,8 +1,8 @@
 # Cursor Usage status bar — agent notes
 
-A Cursor / VS Code **UI** extension. It draws two usage circles in the editor status bar (Cursor models vs other models). It has no npm dependencies and no compile step.
+A Cursor / VS Code **UI** extension (`extensionKind: ["ui"]`). It draws two usage circles in the editor status bar (Cursor models vs other models). It has no npm dependencies and no compile step.
 
-Install it on the **host machine**, never inside a container, SSH remote, WSL remote, or Dev Container. Those environments cannot read Cursor's local auth database.
+Install it on the **host machine**. Do not copy it into a container, SSH remote, WSL remote, or Dev Container. Those environments cannot read Cursor's local auth database. With `ui` kind, the host install keeps working while a remote/container folder is open.
 
 ## Install (do this)
 
@@ -44,6 +44,7 @@ This instance of Cursor may use `--user-data-dir` (for example `~/.cursor-person
 ## Do not
 
 - Do not run `cursor --install-extension` from an integrated terminal that is remote or inside Docker. That installs into the remote, where there is no token.
+- Do not change `extensionKind` to `workspace`. The first kind is preferred, and `workspace` would run inside the remote.
 - Do not copy this extension into another product's repository.
 - Do not log, print, or commit `state.vscdb`, cookies, or session tokens.
 - Do not add npm dependencies or a bundler. The runtime is `extension.js` plus `lib/*.js`.
